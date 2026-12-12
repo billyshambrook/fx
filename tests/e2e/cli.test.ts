@@ -4976,6 +4976,7 @@ describe("cli: status", () => {
         expect(schema.additionalProperties).toBe(false);
         expect(schema.properties.fast_mode).toEqual({ description: "Use faster inference when the model supports it", type: "boolean" });
         expect(schema.properties.provider.description).toBe("The service for model requests: gateway, google, codex, grok, copilot, or a name under providers");
+        expect(schema.properties.credential_source.enum).toContain("copilot_token");
         expect(schema.properties.permission_mode.enum).toEqual(["ask", "auto", "full-access", "yolo"]);
         expect(schema.properties.auto_compact_percent).toMatchObject({ type: "integer", minimum: 10, maximum: 80 });
         expect(schema.properties.statusLine).toMatchObject({ description: "Older name of status_line", deprecated: true });

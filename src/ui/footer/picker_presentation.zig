@@ -2606,7 +2606,10 @@ test "auth picker renders the staged switch and disabled team screens" {
         .stage = .provider,
     };
     const provider_rows = authPickerRowCount(provider_view);
-    try std.testing.expectEqual(@as(u16, 6), provider_rows);
+    try std.testing.expectEqual(@as(u16, 7), provider_rows);
+    var copilot_row = try composeAuthPickerRow(alloc, provider_view, 6, provider_rows, 80);
+    defer copilot_row.deinit(alloc);
+    try std.testing.expect(std.mem.find(u8, copilot_row.items, "GitHub Copilot") != null);
     var google_row = try composeAuthPickerRow(alloc, provider_view, 3, provider_rows, 80);
     defer google_row.deinit(alloc);
     try std.testing.expect(std.mem.find(u8, google_row.items, "Google") != null);
