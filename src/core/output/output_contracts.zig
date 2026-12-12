@@ -2258,7 +2258,7 @@ fn gatewayProviderConnected(auth: auth_runtime.StatusSnapshot) bool {
     const source = auth.active_source orelse return auth.gateway_connected;
     return auth.gateway_connected or (source != .chatgpt_subscription and
         source != .grok_subscription and
-        source != .gemini_api_key and
+        source != .copilot_token and source != .gemini_api_key and
         source != .google_subscription and
         source != .configured);
 }
@@ -2273,6 +2273,10 @@ fn grokProviderConnected(auth: auth_runtime.StatusSnapshot) bool {
 
 fn googleProviderConnected(auth: auth_runtime.StatusSnapshot) bool {
     return auth.google_connected or auth.active_source == .google_subscription or auth.active_source == .gemini_api_key;
+}
+
+fn copilotProviderConnected(auth: auth_runtime.StatusSnapshot) bool {
+    return auth.copilot_connected or auth.active_source == .copilot_token;
 }
 
 fn writeConnectedProvidersText(writer: *std.Io.Writer, auth: auth_runtime.StatusSnapshot) !void {
@@ -2294,6 +2298,11 @@ fn writeConnectedProvidersText(writer: *std.Io.Writer, auth: auth_runtime.Status
     if (googleProviderConnected(auth)) {
         if (wrote_provider) try writer.writeAll(", Google");
         if (!wrote_provider) try writer.writeAll("Google");
+        wrote_provider = true;
+    }
+    if (copilotProviderConnected(auth)) {
+        if (wrote_provider) try writer.writeAll(", ");
+        try writer.writeAll("GitHub Copilot");
         wrote_provider = true;
     }
     if (!wrote_provider) try writer.writeAll("none");
@@ -3152,7 +3161,7 @@ pub const StatusSnapshot = struct {
             if (!gatewayProviderConnected(self.auth) and
                 !chatGptProviderConnected(self.auth) and
                 !grokProviderConnected(self.auth) and
-                !googleProviderConnected(self.auth)) return;
+                !googleProviderConnected(self.auth) and !copilotProviderConnected(self.auth)) return;
             try writer.writeAll(", ");
         }
         try writeConnectedProvidersText(writer, self.auth);
@@ -3197,6 +3206,7 @@ pub const StatusSnapshot = struct {
             if (chatGptProviderConnected(self.auth)) try addProv(j.w, &wrote_provider, "codex");
             if (grokProviderConnected(self.auth)) try addProv(j.w, &wrote_provider, "grok");
             if (googleProviderConnected(self.auth)) try addProv(j.w, &wrote_provider, "google");
+            if (copilotProviderConnected(self.auth)) try addProv(j.w, &wrote_provider, "copilot");
             try j.endArray();
         }
         try j.fields(.{
@@ -3637,6 +3647,7 @@ pub const ModelListSnapshot = struct {
             .gateway => "gateway",
             .codex => provider_catalog.label(.codex),
             .grok => provider_catalog.label(.grok),
+            .copilot => provider_catalog.label(.copilot),
             .google => provider_catalog.label(.google),
             .configured => "configured provider",
         };

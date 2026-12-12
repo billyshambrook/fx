@@ -562,6 +562,7 @@ pub fn Runtime(comptime App: type) type {
                             .gateway => credentials.missing_interactive_credential_message,
                             .codex => credentials.missing_chatgpt_interactive_credential_message,
                             .grok => credentials.missing_grok_interactive_credential_message,
+                            .copilot => credentials.missing_copilot_credential_message,
                             .google => "Google authentication is unavailable.",
                             .configured => blk: {
                                 configured_body = try configuredMissingText(app, provider);
@@ -601,6 +602,8 @@ pub fn Runtime(comptime App: type) type {
                         body
                     else if (provider == .google)
                         "Google authentication is unavailable."
+                    else if (provider == .copilot)
+                        credentials.missing_copilot_credential_message
                     else if (provider == .grok)
                         credentials.missing_grok_interactive_credential_message
                     else
@@ -708,6 +711,12 @@ pub fn Runtime(comptime App: type) type {
                 return;
             }
             defer if (hold_turn_start) agent.worker.releaseTurnStartHold();
+            if (logout_provider == .copilot) {
+                const removed = credentials.copilot_key.delete() catch return writeAuthNotice(app, .{ .topic = "auth", .tone = .@"error", .body = "Could not remove the GitHub Copilot token." });
+                try app.auth.reconcileAfterCopilotLogout(app.alloc);
+                try writeAuthNotice(app, .{ .topic = "auth", .tone = .information, .body = credentials.copilotLogoutMessage(removed) });
+                return reconcileSubscriptionLogout(app, agent, .copilot);
+            }
             if (logout_provider == .google) return logoutGoogleWithOptions(app, agent, logout_args.disconnect);
             if (logout_provider == .grok) return logoutGrok(app, agent);
             if (logout_provider == .codex) return logoutCodex(app, agent);
@@ -1296,7 +1305,7 @@ pub fn Runtime(comptime App: type) type {
                     .chatgpt_login => try beginChatGptSignIn(app, agent),
                     .grok_login => try beginGrokSignIn(app, agent),
                     .google_login => try beginGoogleSignIn(app, agent),
-                    .gemini_api_key => {
+                    .gemini_api_key, .copilot_token => {
                         if (comptime !runtime_profile.allows(App, .native_auth)) {
                             try app.writeDomainNotice(.{
                                 .topic = "auth",
@@ -1306,7 +1315,10 @@ pub fn Runtime(comptime App: type) type {
                             return;
                         }
                         prepareApiKeyInputBoundary(app);
-                        app.auth.openGoogleApiKeyPickerFromRoot(app.alloc);
+                        if (action == .copilot_token)
+                            app.auth.openCopilotTokenPicker(app.alloc, true)
+                        else
+                            app.auth.openGoogleApiKeyPickerFromRoot(app.alloc);
                     },
                     .setup => {
                         if (comptime !runtime_profile.allows(App, .native_auth)) {
@@ -1669,7 +1681,7 @@ pub fn Runtime(comptime App: type) type {
         fn keySaveTicket(app: *App, target: auth_runtime.ApiKeyTarget) ?auth_runtime.ApiKeySaveTicket {
             if (comptime !@hasField(App, "provider_selection")) return null;
             const switch_provider = switch (target) {
-                .google => true,
+                .google, .copilot => true,
                 .gateway => if (comptime provider_picker_runtime.supported(App)) app.input_runtime.picker.key_field_open else false,
             };
             return .{ .choice_generation = app.provider_selection.choice_generation, .switch_provider = switch_provider };
@@ -1770,6 +1782,16 @@ pub fn Runtime(comptime App: type) type {
                         .body = body,
                     }, true);
                 },
+                .copilot_saved => |current| {
+                    if (!current) return writeKeyStoredOnlyNotice(app, "Saved the GitHub Copilot token to the {s}.", "profile file");
+                    try app.writeDomainNotice(.{ .topic = "auth", .tone = .neutral, .body = "GitHub Copilot token saved." }, true);
+                    try switchProvider(app, agent, .copilot, false, .manual);
+                },
+                .copilot_store_failed => try app.writeDomainNotice(.{
+                    .topic = "auth",
+                    .tone = .@"error",
+                    .body = "Could not save the GitHub Copilot token. Check the token and profile permissions.",
+                }, true),
                 .gemini_saved => |saved| {
                     if (!saved.adopted) return writeKeyStoredOnlyNotice(app, "Saved the Gemini API key to {s}.", gemini_api_key.backendLabel());
                     try app.writeDomainNotice(.{
@@ -2533,6 +2555,10 @@ pub fn Runtime(comptime App: type) type {
                             prepareApiKeyInputBoundary(app);
                             app.auth.openGoogleApiKeyPicker(app.alloc);
                         },
+                        .copilot => {
+                            prepareApiKeyInputBoundary(app);
+                            app.auth.openCopilotTokenPicker(app.alloc, false);
+                        },
                         .gateway, .configured => {},
                     }
                 }
@@ -2544,6 +2570,8 @@ pub fn Runtime(comptime App: type) type {
                             "Subscription sign-in completed, but its saved credential is unavailable. The current provider is unchanged."
                         else if (target == .codex)
                             "Run fx login codex, then try switching again."
+                        else if (target == .copilot)
+                            credentials.missing_copilot_credential_message
                         else if (target == .grok)
                             "Run fx login grok, then try switching again."
                         else if (target == .google)
@@ -3421,6 +3449,7 @@ pub fn Runtime(comptime App: type) type {
                 .vercel_oidc_token,
                 .ai_gateway_api_key,
                 .stored_key,
+                .copilot_token,
                 .gemini_api_key,
                 .host_managed,
                 .configured,
@@ -3484,7 +3513,7 @@ pub fn Runtime(comptime App: type) type {
                 .chatgpt_subscription => try beginChatGptSignIn(app, agent),
                 .grok_subscription => try beginGrokSignIn(app, agent),
                 .google_subscription => try beginGoogleSignIn(app, agent),
-                .vercel_oidc_token, .ai_gateway_api_key, .stored_key, .gemini_api_key, .host_managed, .configured => {},
+                .vercel_oidc_token, .ai_gateway_api_key, .stored_key, .copilot_token, .gemini_api_key, .host_managed, .configured => {},
             }
         }
 
@@ -4040,7 +4069,7 @@ test "interactive subscription sign-in rejects active and queued work before OAu
                 .codex => try Runtime(BusySignInApp).beginChatGptSignIn(&app, (&app).agent()),
                 .grok => try Runtime(BusySignInApp).beginGrokSignIn(&app, (&app).agent()),
                 .google => try Runtime(BusySignInApp).beginGoogleSignIn(&app, (&app).agent()),
-                .gateway, .configured => unreachable,
+                .gateway, .copilot, .configured => unreachable,
             }
 
             try std.testing.expectEqual(@as(usize, 0), app.auth.start_count);

@@ -1686,7 +1686,7 @@ fn formatLoginProviderSwitchNotice(
 ) !?[]u8 {
     if (previous_provider.eql(target)) return null;
     const display_name = switch (target) {
-        .gateway, .codex, .grok, .google => provider_catalog.find(target).name,
+        .gateway, .codex, .grok, .google, .copilot => provider_catalog.find(target).name,
         .configured => target.label(),
     };
     // The model comes from a catalog, and a configured name from the profile.
@@ -1833,6 +1833,7 @@ fn runProviderLogin(alloc: Allocator, cfg: Config, provider: model_provider.Prov
         .gateway => login_flow.runLogin(alloc, sign_in_transport.provider(), cfg.url_opener),
         .codex => chatgpt_oauth.runLogin(alloc, cfg.gateway_provider.oauth_transport, cfg.url_opener),
         .grok => grok_oauth.runLogin(alloc, cfg.gateway_provider.oauth_transport, cfg.url_opener),
+        .copilot => return error.CopilotLoginUsesDedicatedRunner,
         .google => return error.GoogleLoginUsesDedicatedRunner,
         .configured => return error.ConfiguredProviderUsesEnvironmentAuth,
     };
@@ -2072,6 +2073,7 @@ fn activateProviderSelectionFallible(
             .gateway => "Gateway is already selected.\n",
             .codex => "Codex is already selected.\n",
             .grok => "Grok is already selected.\n",
+            .copilot => "GitHub Copilot is already selected.\n",
             .google => "Google is already selected.\n",
             .configured => "Configured provider is already selected.\n",
         });
@@ -2111,6 +2113,7 @@ fn activateProviderSelectionFallible(
             switch (target) {
                 .codex => "Codex credential is unavailable",
                 .grok => "Grok credential is unavailable",
+                .copilot => credentials.missing_copilot_credential_message,
                 .google => "configure a Google credential first: run fx login google to use your Google AI Ultra plan, or, for a Gemini API key, run fx login google --api-key or set GEMINI_API_KEY",
                 .gateway => "configure a Gateway credential first",
                 .configured => blk: {
@@ -2125,6 +2128,7 @@ fn activateProviderSelectionFallible(
         try writeProviderActivationError(alloc, deps, caller, switch (target) {
             .codex => "Codex model catalog is unavailable",
             .grok => "Grok model catalog is unavailable",
+            .copilot => "GitHub Copilot model catalog is unavailable",
             .google => "Google model catalog is unavailable",
             .gateway => "Gateway model catalog is unavailable",
             .configured => "Configured model catalog is unavailable",
@@ -2279,13 +2283,14 @@ fn activateProviderSelectionFallible(
     if (performed_login) |provider| switch (provider) {
         .codex => try writeStdout(deps, "Signed in with Codex.\n"),
         .grok => try writeStdout(deps, "Signed in with Grok.\n"),
-        .gateway, .google, .configured => {},
+        .gateway, .google, .copilot, .configured => {},
     };
     if (caller == .provider_command) {
         try writeStdout(deps, switch (target) {
             .gateway => "Provider set to Gateway.\n",
             .codex => "Provider set to Codex.\n",
             .grok => "Provider set to Grok.\n",
+            .copilot => "Provider set to GitHub Copilot.\n",
             .google => "Provider set to Google.\n",
             .configured => "Provider set to configured connection.\n",
         });
@@ -2508,6 +2513,31 @@ fn runNonInteractiveWithDeps(
                 try writeStderr(deps, "fx login: no provider selected\n");
                 return .handled_failure;
             };
+            if (login_provider == .copilot) {
+                if (!try deps.setup_terminal_available(deps.setup_ctx)) {
+                    try writeStderr(deps, "fx login copilot requires a terminal. For scripts, set COPILOT_GITHUB_TOKEN.\n");
+                    return .handled_failure;
+                }
+                try writeStderr(deps, "Paste a GitHub token with Copilot Requests permission (input hidden): ");
+                const key = deps.read_masked_key(deps.setup_ctx, alloc, deps.write_stderr, deps.stderr_ctx) catch |err| {
+                    if (isTerminalOrOutputGone(err)) return err;
+                    try writeStderr(deps, "\nfx login copilot: token was not saved\n");
+                    return .handled_failure;
+                };
+                defer secret.zeroAndFree(alloc, key);
+                try writeStderr(deps, "\n");
+                const token = std.mem.trim(u8, key, " \r\n\t");
+                if (!credentials.validCopilotToken(token)) {
+                    try writeStderr(deps, "fx login copilot: invalid token format\n");
+                    return .handled_failure;
+                }
+                credentials.copilot_key.save(alloc, token) catch {
+                    try writeStderr(deps, "fx login copilot: could not save token to the profile\n");
+                    return .handled_failure;
+                };
+                try writeStdout(deps, "Saved GitHub Copilot token to the profile. Run fx provider copilot to use it.\n");
+                return .handled_success;
+            }
             if (login_args.api_key) {
                 const saved = if (login_provider == .google)
                     try runGeminiPasteSetup(alloc, deps, "fx login google")
@@ -2565,7 +2595,7 @@ fn runNonInteractiveWithDeps(
                 },
                 .codex => try writeStdout(deps, "Signed in with Codex.\n"),
                 .grok => try writeStdout(deps, "Signed in with Grok.\n"),
-                .google => unreachable,
+                .google, .copilot => unreachable,
                 .configured => try writeStdout(deps, configuredLoginNotice()),
             }
             try switch_notice.write(deps);
@@ -2656,6 +2686,15 @@ fn runNonInteractiveWithDeps(
                         break :result .handled_failure;
                     },
                 };
+            }
+            if (login_provider == .copilot) {
+                const deleted = credentials.copilot_key.delete() catch {
+                    try writeStderr(deps, "fx logout: could not remove the GitHub Copilot token\n");
+                    return .handled_failure;
+                };
+                try writeStdout(deps, credentials.copilotLogoutMessage(deleted));
+                try writeStdout(deps, "\n");
+                return .handled_success;
             }
             if (login_provider == .google) return runGoogleLogout(alloc, cfg, deps, &hangup_watch, &revocation_transport, logout_args.disconnect);
             const wait_line: LogoutWaitLine = .{ .deps = deps, .text = LogoutWaitLine.fx_login };
@@ -3008,6 +3047,7 @@ fn runNonInteractiveWithDeps(
                     .gateway => "fx models: Gateway model catalog is unavailable\n",
                     .codex => "fx models: Codex model catalog is unavailable\n",
                     .grok => "fx models: Grok model catalog is unavailable\n",
+                    .copilot => "fx models: GitHub Copilot model catalog is unavailable\n",
                     .google => "fx models: Google model catalog is unavailable\n",
                     .configured => "fx models: Configured model catalog is unavailable\n",
                 });
@@ -6873,7 +6913,7 @@ fn retryKeptSignOuts(
         .grok => .{ .grok, "Grok", LogoutWaitLine.grok_kept, grok_oauth.retryKeptSignOuts },
         .google => .{ .google, "Google", LogoutWaitLine.google_kept, google_oauth.retryKeptSignOuts },
         .gateway => .{ .fx_login, "Vercel", LogoutWaitLine.fx_login_kept, login_flow.retryKeptSignOuts },
-        .configured => return,
+        .configured, .copilot => return,
     };
     var transport = hangup_watch.signInTransport(cfg.gateway_provider.oauth_transport);
     const wait_line: LogoutWaitLine = .{ .deps = deps, .text = wait_text };

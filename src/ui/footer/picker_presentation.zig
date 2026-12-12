@@ -90,7 +90,7 @@ fn setupChoiceLabel(view: auth_runtime.PickerView, choice: auth_runtime.Choice) 
                 .switch_provider => "Model provider",
                 .change_team => "Vercel team",
                 .switch_credential => "Credential source",
-                .login, .chatgpt_login, .grok_login, .google_login, .gemini_api_key, .setup, .automatic => "",
+                .login, .chatgpt_login, .grok_login, .google_login, .copilot_token, .gemini_api_key, .setup, .automatic => "",
             },
             .provider, .source, .team => "",
         },
@@ -100,6 +100,7 @@ fn setupChoiceLabel(view: auth_runtime.PickerView, choice: auth_runtime.Choice) 
                 .chatgpt_login => "Codex subscription",
                 .grok_login => "Grok subscription",
                 .google_login => view.googlePlanLabel(),
+                .copilot_token => "GitHub Copilot token",
                 .gemini_api_key => "Gemini API key",
                 .setup => "AI Gateway API key",
                 .connections, .change_team, .switch_credential, .switch_provider, .automatic => "",
@@ -122,7 +123,7 @@ fn setupChoiceValue(view: auth_runtime.PickerView, choice: auth_runtime.Choice) 
                     view.activeSourceLabel()
                 else
                     "not connected",
-                .login, .chatgpt_login, .grok_login, .google_login, .gemini_api_key, .setup, .automatic => "",
+                .login, .chatgpt_login, .grok_login, .google_login, .copilot_token, .gemini_api_key, .setup, .automatic => "",
             },
             .provider, .source, .team => "",
         },
@@ -132,6 +133,7 @@ fn setupChoiceValue(view: auth_runtime.PickerView, choice: auth_runtime.Choice) 
                 .chatgpt_login => if (view.available_sources.contains(.chatgpt_subscription)) "connected" else "not connected",
                 .grok_login => if (view.available_sources.contains(.grok_subscription)) "connected" else "not connected",
                 .google_login => if (view.available_sources.contains(.google_subscription)) "connected" else "not connected",
+                .copilot_token => if (view.available_sources.contains(.copilot_token)) "connected" else "not connected",
                 .gemini_api_key => if (view.available_sources.contains(.gemini_api_key)) "connected" else "not connected",
                 .setup => if (view.available_sources.contains(.stored_key))
                     "stored"
@@ -394,7 +396,7 @@ fn onboardingProjectedRowIndex(view: auth_runtime.PickerView, row_index: u16, ro
     if (row_count >= 20) return row_index;
 
     const selected_row: u16 = 8 + @as(u16, @intCast(view.selectedIndex()));
-    const priority = [_]u16{ selected_row, 13, 9, 10, 11, 12, 8, 17, 7, 14, 5, 0, 2, 3, 6, 15, 16, 1, 4, 18, 19 };
+    const priority = [_]u16{ selected_row, 14, 9, 10, 11, 12, 13, 8, 17, 7, 15, 5, 0, 2, 3, 6, 16, 1, 4, 18, 19 };
 
     var projected_index: u16 = 0;
     for (0..20) |source_row| {
@@ -427,6 +429,7 @@ fn composeOnboardingPickerRow(
         11 => 3,
         12 => 4,
         13 => 5,
+        14 => 6,
         else => null,
     };
     if (maybe_choice_index) |choice_index| {
@@ -454,8 +457,8 @@ fn composeOnboardingPickerRow(
         5 => "   You can change this anytime with /provider.",
         6 => "",
         7 => "   Get started",
-        14 => if (display_width.visibleWidthIgnoringAnsi(onboarding_note_link) <= width) onboarding_note_link else onboarding_note,
-        15, 16 => "",
+        15 => if (display_width.visibleWidthIgnoringAnsi(onboarding_note_link) <= width) onboarding_note_link else onboarding_note,
+        16 => "",
         17 => "   esc to set up later · explore all commands with /help",
         18, 19 => "",
         else => "",
@@ -705,10 +708,11 @@ fn composeApiKeyPickerRow(
         0 => try row_text.appendClipped(
             alloc,
             &row,
-            if (view.api_key_target == .google)
-                "   Paste your Gemini API key"
-            else
-                "   Paste your AI Gateway API key",
+            switch (view.api_key_target) {
+                .gateway => "   Paste your AI Gateway API key",
+                .google => "   Paste your Gemini API key",
+                .copilot => "   Paste a GitHub token with Copilot Requests permission",
+            },
             width,
         ),
         1 => {
@@ -2430,11 +2434,15 @@ test "auth onboarding composes the welcome copy and setup choices" {
     defer grok_row.deinit(alloc);
     try std.testing.expect(std.mem.find(u8, grok_row.items, "Sign in with Grok") != null);
 
-    var unselected_row = try composeAuthPickerRow(alloc, view, 13, authPickerRowCount(view), 100);
+    var copilot_row = try composeAuthPickerRow(alloc, view, 13, authPickerRowCount(view), 100);
+    defer copilot_row.deinit(alloc);
+    try std.testing.expect(std.mem.find(u8, copilot_row.items, "GitHub Copilot token") != null);
+
+    var unselected_row = try composeAuthPickerRow(alloc, view, 14, authPickerRowCount(view), 100);
     defer unselected_row.deinit(alloc);
     try std.testing.expect(std.mem.find(u8, unselected_row.items, "Add an API key") != null);
 
-    var narrow_note = try composeAuthPickerRow(alloc, view, 14, authPickerRowCount(view), 58);
+    var narrow_note = try composeAuthPickerRow(alloc, view, 15, authPickerRowCount(view), 58);
     defer narrow_note.deinit(alloc);
     try std.testing.expect(std.mem.find(u8, narrow_note.items, "https://fx.sh/docs/stability") == null);
 

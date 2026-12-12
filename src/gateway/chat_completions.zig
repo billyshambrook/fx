@@ -117,7 +117,7 @@ pub fn build_for(definition: *const definitions.Definition, alloc: Allocator, re
 }
 
 /// How a connection's protocol reads a successful streamed reply.
-fn consumer(protocol: definitions.Protocol) transport.ConsumeFn {
+pub fn consumer(protocol: definitions.Protocol) transport.ConsumeFn {
     return switch (protocol) {
         .@"openai-chat-completions" => consume,
         .@"openai-responses" => responses.consume,
@@ -464,22 +464,43 @@ fn free_result(raw: *anyopaque, alloc: Allocator) void {
 }
 fn send_review(raw: *anyopaque, alloc: Allocator, model: []const u8, payload: []const u8, deadline: std.Io.Clock.Timestamp, cancel: *std.atomic.Value(bool)) !classifier.TransportOutcome {
     const state: *Review = @ptrCast(@alignCast(raw));
-    var delivery: streams.DeliveryCertainty = .init();
-    var evidence: streams.AttemptEvidence = .{};
-    var event_context: u8 = 0;
     // This stream does not come from `provider_set.Set.select`, so it names
     // the connection for the trace itself, as `select` does.
     var review_stream = bundle(state.definition).agent_stream.?;
     review_stream.trace_name = state.definition.id;
+    return sendReviewRequest(alloc, review_stream, state.input, model, .{ .prepared = payload }, deadline, cancel);
+}
+
+pub const ReviewBody = union(enum) {
+    prepared: []const u8,
+    // A router chooses the protocol at send time.
+    prompt: struct { instructions: []const types.ChatMessage, messages: []const types.ChatMessage },
+};
+
+pub fn sendReviewRequest(
+    alloc: Allocator,
+    review_stream: streams.Provider,
+    input: classifier.ProviderInput,
+    model: []const u8,
+    body: ReviewBody,
+    deadline: std.Io.Clock.Timestamp,
+    cancel: *std.atomic.Value(bool),
+) !classifier.TransportOutcome {
+    var delivery: streams.DeliveryCertainty = .init();
+    var evidence: streams.AttemptEvidence = .{};
+    var event_context: u8 = 0;
     const sent = gateway_step.streamModelCompletion(review_stream, alloc, .{
-        .credential = .{ .direct = .{ .secret_bytes = state.input.credential, .source = state.input.credential_source } },
+        .credential = .{ .direct = .{ .secret_bytes = input.credential, .source = input.credential_source } },
         .model = model,
         .retry_count = 1,
-        .messages = &.{},
+        .purpose = .permission_review,
+        .messages = if (body == .prompt) body.prompt.messages else &.{},
+        .instructions = if (body == .prompt) body.prompt.instructions else &.{},
+        .max_output_tokens = if (body == .prompt) 2048 else null,
         .tools = .{ .additional_functions = &.{classifier.function_schema} },
         .tool_choice = .required,
         .provider_options = .{},
-        .prepared_request_body = payload,
+        .prepared_request_body = if (body == .prepared) body.prepared else null,
         .trace_ctx = .{},
         .content_capture_limit = 16 * 1024,
         .deadline = deadline,

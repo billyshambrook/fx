@@ -8,6 +8,7 @@ pub const chatgpt_auth_file_name = "chatgpt-auth.json";
 pub const grok_auth_file_name = "grok-auth.json";
 pub const google_auth_file_name = "google-auth.json";
 pub const api_key_file_name = "api-key";
+pub const copilot_token_file_name = "copilot-token";
 pub const gemini_api_key_file_name = "gemini-api-key";
 pub const sessions_dir_name = "sessions";
 const hosts_dir_name = "hosts";

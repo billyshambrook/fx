@@ -45,6 +45,7 @@ const login_providers = inCatalogOrder(&.{
     .{ .usage = "google", .description = "Sign in with Google (AI Ultra), or paste a Gemini API key with --api-key", .options = &google_login_options },
     .{ .usage = "codex", .description = "ChatGPT subscription" },
     .{ .usage = "grok", .description = "Grok subscription" },
+    .{ .usage = "copilot", .description = "Save a GitHub token with Copilot Requests permission, or set COPILOT_GITHUB_TOKEN. The default model is auto (Fusion Auto)" },
 });
 
 const login_option_docs = [_]command_specs.OptionDoc{
@@ -64,6 +65,7 @@ const logout_providers = inCatalogOrder(&.{
     .{ .usage = "google", .description = "Google AI Ultra plan or Gemini API key", .options = &google_logout_option_docs },
     .{ .usage = "codex", .description = "ChatGPT subscription" },
     .{ .usage = "grok", .description = "Grok subscription" },
+    .{ .usage = "copilot", .description = "GitHub Copilot token" },
 });
 
 /// The most sessions one page of `fx sessions` returns. Its help, its parser,

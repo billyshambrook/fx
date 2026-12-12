@@ -738,12 +738,12 @@ fn keychainReadDeferrable(
         .gateway => credentials.effectivePreferred(.gateway, preferred) orelse
             if (env_presence.gateway_env) return false else .fx_login,
         .google => credentials.effectivePreferred(.google, preferred) orelse .google_subscription,
-        .codex, .grok, .configured => return false,
+        .codex, .grok, .copilot, .configured => return false,
     };
     return switch (first_source) {
         .fx_login, .stored_key, .google_subscription => true,
         .gemini_api_key => !env_presence.gemini_env,
-        .vercel_oidc_token, .ai_gateway_api_key, .chatgpt_subscription, .grok_subscription, .host_managed, .configured => false,
+        .vercel_oidc_token, .ai_gateway_api_key, .chatgpt_subscription, .grok_subscription, .copilot_token, .host_managed, .configured => false,
     };
 }
 
@@ -1749,7 +1749,7 @@ test "Google Keychain credentials defer past the first frame on macOS when Keych
     try std.testing.expect(keychainReadDeferrable(.macos, "0", .google, null, gemini_env));
     try std.testing.expect(keychainReadDeferrable(.macos, null, .google, null, both_env));
     // Non-Google preferences read as none for Google (same automatic precedence).
-    for ([_]credentials.Source{ .fx_login, .stored_key, .chatgpt_subscription, .grok_subscription, .host_managed }) |source| {
+    for ([_]credentials.Source{ .fx_login, .stored_key, .chatgpt_subscription, .grok_subscription, .copilot_token, .host_managed }) |source| {
         try std.testing.expect(keychainReadDeferrable(.macos, null, .google, source, none));
         try std.testing.expect(keychainReadDeferrable(.macos, null, .google, source, gemini_env));
     }

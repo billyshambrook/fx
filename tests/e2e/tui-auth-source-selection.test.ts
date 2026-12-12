@@ -40,7 +40,7 @@ import {
   turnSettled,
 } from "./tmux-helpers";
 import { spawnFx } from "./fx-spawn";
-import { completion } from "./fixtures/chat-completions";
+import { completion, createConfiguredProviderFixture } from "./fixtures/chat-completions";
 
 const HAS_TMUX = tmuxAvailable();
 if (process.env.FX_REQUIRE_TMUX === "1" && !HAS_TMUX) {
@@ -3197,6 +3197,41 @@ for (const [label, name, drawCols, firstRow] of [
   60_000,
 );
 
+tmuxTest("Copilot prompts for a masked token and switches to Fusion Auto from /provider", async () => {
+  const token = "fixture-copilot-token";
+  const fixture = createConfiguredProviderFixture(undefined, {
+    "/models": () => Response.json({ data: [] }),
+  });
+  try {
+    session = await TmuxSession.create({
+      cwd: fixture.workspace,
+      env: {
+        ...fixture.env,
+        COPILOT_GITHUB_TOKEN: undefined,
+        FX_TEST_COPILOT_URL: new URL(fixture.settings.providers.local.base_url).origin,
+      },
+    });
+    await session.waitForComposer(TIMEOUT);
+    await session.sendText("/provider copilot");
+    await session.sendKeys("Enter");
+    await session.waitForText("Paste a GitHub token", TIMEOUT);
+    await session.sendLiteral(token);
+    const masked = await session.waitForText("••••", TIMEOUT);
+    expect(masked).not.toContain(token);
+    await session.sendKeys("Enter");
+    await session.waitForText("Switched to GitHub Copilot with auto.", TIMEOUT);
+    const path = join(fixture.home, ".fx", "copilot-token");
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(readFileSync(path, "utf8").trim()).toBe(token);
+    expect(readFileSync(fixture.settingsPath, "utf8")).not.toContain(token);
+    expect(fixture.requests.some(r => r.path === "/models" && r.authorization === "Bearer " + token)).toBe(true);
+  } finally {
+    await session?.kill();
+    session = null;
+    fixture.close();
+  }
+}, TIMEOUT * 2);
+
 tmuxTest(
   "fx login in a terminal asks which provider and signs in to none when the question is left",
   async () => {
@@ -3214,7 +3249,7 @@ tmuxTest(
       TIMEOUT,
     );
     const rows = question.split("\n").map((line) => line.trim()).filter((line) => /^[›]?\s*\d\. /.test(line));
-    expect(rows).toEqual(["› 1. vercel", "2. google", "3. codex", "4. grok"]);
+    expect(rows).toEqual(["› 1. vercel", "2. google", "3. codex", "4. grok", "5. copilot"]);
     expect(question).not.toContain("Code:");
 
     await session.sendKeys("Down");

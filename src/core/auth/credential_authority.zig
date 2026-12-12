@@ -25,6 +25,7 @@ pub fn derive(
         .ai_gateway_api_key,
         .fx_login,
         .stored_key,
+        .copilot_token,
         .gemini_api_key,
         .host_managed,
         .configured,

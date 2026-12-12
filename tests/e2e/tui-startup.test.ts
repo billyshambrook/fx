@@ -1205,8 +1205,8 @@ describe.skipIf(SKIP_TMUX)("tui: credential onboarding", () => {
       );
       expect(picker).not.toContain("Connections");
       expect(picker).not.toContain("Credential source");
-      const providerRows = [...picker.matchAll(/^\s*[›>]?\s*(vercel|google|codex|grok)\b/gm)].map((match) => match[1]);
-      expect(providerRows).toEqual(["vercel", "google", "codex", "grok"]);
+      const providerRows = [...picker.matchAll(/^\s*[›>]?\s*(vercel|google|codex|grok|copilot)\b/gm)].map((match) => match[1]);
+      expect(providerRows).toEqual(["vercel", "google", "codex", "grok", "copilot"]);
       await session.sendKeys("Enter");
       await session.waitForPane(
         (pane) => pane.includes("oauth") && pane.includes("api-key"),
@@ -1249,7 +1249,7 @@ describe.skipIf(SKIP_TMUX)("tui: credential onboarding", () => {
       const choiceRows = initial
         .split("\n")
         .map((line) => line.replace(/^\s*›?\s*/, "").trimEnd())
-        .filter((line) => /^(Sign in with|Gemini API key|Add an API key)/.test(line))
+        .filter((line) => /^(Sign in with|Gemini API key|GitHub Copilot token|Add an API key)/.test(line))
         .map((line) => line.replace(/\s{2,}.*$/, ""));
       expect(choiceRows).toEqual([
         "Sign in with Vercel",
@@ -1257,6 +1257,7 @@ describe.skipIf(SKIP_TMUX)("tui: credential onboarding", () => {
         "Gemini API key",
         "Sign in with Codex",
         "Sign in with Grok",
+        "GitHub Copilot token",
         "Add an API key",
       ]);
       expect(initial).not.toContain("Change team");

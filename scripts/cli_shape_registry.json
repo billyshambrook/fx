@@ -183,6 +183,10 @@
       "job": "test",
       "stability": "internal"
     },
+    "FX_TEST_COPILOT_URL": {
+      "job": "test",
+      "stability": "internal"
+    },
     "FX_TEST_CHATGPT_ISSUER_URL": {
       "job": "test",
       "stability": "internal"

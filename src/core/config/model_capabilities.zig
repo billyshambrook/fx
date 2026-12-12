@@ -12,7 +12,16 @@ pub const CacheMarkers = enum { none, anthropic, openai, bedrock };
 /// block (`vercel_model_policy.providerCompaction`).
 pub const ProviderCompaction = enum { anthropic, openai };
 
+/// Account endpoint and wire format from Copilot's model list. No URL or
+/// credential from a server response survives in the catalog.
+pub const CopilotRoute = struct {
+    pub const Endpoint = enum { public, individual, business, enterprise };
+    endpoint: Endpoint = .public,
+    protocol: ?@import("configured_provider.zig").Protocol = null,
+};
+
 pub const ResolvedProviderOptions = struct {
+    copilot_route: ?CopilotRoute = null,
     reasoning: ?types.ReasoningEffort = null,
     fast: bool = false,
     ultrafast: bool = false,
@@ -159,6 +168,7 @@ pub const ReasoningEffortOptions = struct {
 pub const ImageInputSupport = image_route.Support;
 
 pub const GatewayMetadata = struct {
+    copilot_route: ?CopilotRoute = null,
     supports_reasoning: bool = false,
     reasoning_efforts: ReasoningEffortOptions = .{},
     supports_fast_mode: bool = false,
@@ -174,6 +184,7 @@ pub const GatewayMetadata = struct {
 };
 
 pub const Capabilities = struct {
+    copilot_route: ?CopilotRoute = null,
     supports_reasoning: bool = false,
     reasoning_efforts: ReasoningEffortOptions = .{},
     supports_fast_mode: bool = false,
@@ -228,6 +239,7 @@ pub fn mergeCapabilities(capabilities_value: Capabilities, gateway_metadata: ?Ga
     var capabilities = capabilities_value;
     if (gateway_metadata) |metadata| {
         capabilities.catalog_listed = true;
+        capabilities.copilot_route = metadata.copilot_route;
         capabilities.supports_reasoning = metadata.supports_reasoning or metadata.reasoning_efforts.len > 0;
         capabilities.reasoning_efforts = metadata.reasoning_efforts;
         capabilities.supports_fast_mode = metadata.supports_fast_mode;
@@ -633,6 +645,7 @@ pub fn resolveProviderOptionsForCapabilities(
     fast_mode: bool,
 ) ResolvedProviderOptions {
     var resolved: ResolvedProviderOptions = .{
+        .copilot_route = capabilities.copilot_route,
         .parallel_tool_calls = capabilities.parallel_tool_calls,
     };
     const runs_at = effectiveEffort(capabilities, effort);

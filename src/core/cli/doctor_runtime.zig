@@ -429,6 +429,7 @@ pub fn loginCommand(provider: model_provider.ProviderId) []const u8 {
         .gateway => "fx login",
         .codex => "fx login codex",
         .grok => "fx login grok",
+        .copilot => "set COPILOT_GITHUB_TOKEN",
         .google => "set GEMINI_API_KEY",
         .configured => profile_paths.displayText("check the connection's auth in ~/.fx/settings.json or its mod"),
     };

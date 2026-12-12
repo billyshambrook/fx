@@ -13,6 +13,7 @@
   { "file": "configured-providers.test.ts", "weight": 234 },
   { "file": "mods.test.ts", "weight": 229 },
   { "file": "context-limits-live.test.ts", "weight": 1 },
+  { "file": "copilot.test.ts", "weight": 2 },
   { "file": "doctor.test.ts", "weight": 37 },
   { "file": "theme-cli.test.ts", "weight": 1 },
   { "file": "file-tool-paths.test.ts", "weight": 1 },

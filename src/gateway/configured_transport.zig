@@ -216,7 +216,7 @@ pub fn send(alloc: Allocator, definition: *const definitions.Definition, request
         defer lease.deinit(alloc);
         var headers = try Headers.resolve(alloc, definition, lease.headers);
         defer headers.deinit(alloc);
-        var result = try postAndClassify(alloc, definition, request, lease.token, &headers, payload, consume);
+        var result = try postAndClassify(alloc, definition, request, lease.token, &headers, payload, consume, request.admission);
         if (result == .failed and result.failed.http_status == .unauthorized) {
             command_auth.refused(definition.binding_identity(), lease.gen);
             result.failed.renews_credential_on_replay = true;
@@ -227,10 +227,12 @@ pub fn send(alloc: Allocator, definition: *const definitions.Definition, request
     // Before anything is sent: a header that cannot be filled in fails here.
     var headers = try Headers.resolve(alloc, definition, &.{});
     defer headers.deinit(alloc);
-    return postAndClassify(alloc, definition, request, token, &headers, payload, consume);
+    return postAndClassify(alloc, definition, request, token, &headers, payload, consume, request.admission);
 }
 
-fn postAndClassify(
+/// The caller supplies the admission gate unless it already admitted the
+/// request to send its prompt to a model router.
+pub fn postAndClassify(
     alloc: Allocator,
     definition: *const definitions.Definition,
     request: streams.ModelRequest,
@@ -238,10 +240,11 @@ fn postAndClassify(
     headers: *const Headers,
     payload: []const u8,
     consume: ConsumeFn,
+    admission: ?streams.Admission,
 ) !streams.Result {
     // The wait the request is in, so a bound that runs out can name itself.
     var wait: request_deadlines.Wait = .connecting;
-    return post(alloc, definition, request, token, headers, payload, consume, &wait) catch |err| {
+    return post(alloc, definition, request, token, headers, payload, consume, admission, &wait) catch |err| {
         request.attempt_evidence.network_failure = client_mod.networkFailureEvidence(err, request.delivery.load());
         if (request.cancel_flag.load(.seq_cst)) return error.Cancelled;
         if (request.deadline) |deadline| if (expired(deadline)) return error.Timeout;
@@ -263,6 +266,7 @@ fn post(
     headers: *const Headers,
     payload: []const u8,
     consume: ConsumeFn,
+    admission: ?streams.Admission,
     wait: *request_deadlines.Wait,
 ) !streams.Result {
     const url = try definition.request_url(alloc);
@@ -273,7 +277,7 @@ fn post(
     uri.scheme = if (std.ascii.eqlIgnoreCase(uri.scheme, "https")) "https" else if (std.ascii.eqlIgnoreCase(uri.scheme, "http")) "http" else return error.UnsupportedUriScheme;
     const extra = try std.mem.concat(alloc, std.http.Header, &.{ &.{.{ .name = "accept", .value = "text/event-stream" }}, headers.list });
     defer alloc.free(extra);
-    try request.admission.admit();
+    if (admission) |gate| try gate.admit();
     const timeouts = definition.timeouts;
     var opened = try client_mod.openBoundedPost(request.cancel_flag, phaseDeadline(timeouts.connect_ms orelse default_connect_ms, request.deadline), .{
         .uri = uri,
@@ -393,28 +397,31 @@ pub fn freeIds(alloc: Allocator, ids: *std.ArrayList([]u8)) void {
     ids.deinit(alloc);
 }
 
-const ModelsResponse = struct {
+pub const JsonResponse = struct {
     status: std.http.Status,
     /// A refusal's body can quote the key the request sent, so it is freed wiped.
     body: []u8,
 
-    pub fn deinit(self: *ModelsResponse, alloc: Allocator) void {
+    pub fn deinit(self: *JsonResponse, alloc: Allocator) void {
         secret.zeroAndFree(alloc, self.body);
         self.* = undefined;
     }
 };
 
-const ModelsOperation = struct {
+pub const JsonOperation = struct {
     alloc: Allocator,
     url: []const u8,
     authorization: ?[]const u8,
     headers: []const std.http.Header,
 
-    pub fn run(self: *@This()) !ModelsResponse {
+    payload: ?[]const u8 = null,
+
+    pub fn run(self: *@This()) !JsonResponse {
         var request_headers: std.http.Client.Request.Headers = .{
             .user_agent = .{ .override = client_mod.user_agent },
             .accept_encoding = .omit,
         };
+        if (self.payload != null) request_headers.content_type = .{ .override = "application/json" };
         if (self.authorization) |value| request_headers.authorization = .{ .override = value };
         const body_buffer = try self.alloc.alloc(u8, max_models_bytes + 1);
         defer self.alloc.free(body_buffer);
@@ -425,7 +432,8 @@ const ModelsOperation = struct {
         defer self.alloc.free(extra);
         const result = client_mod.fetchWholeBodyOnOpenJob(.{
             .location = .{ .url = self.url },
-            .method = .GET,
+            .method = if (self.payload != null) .POST else .GET,
+            .payload = self.payload,
             .headers = request_headers,
             .extra_headers = extra,
             .response_writer = &response_writer,
@@ -512,8 +520,8 @@ fn fetchModelsWithAuth(
 ) Allocator.Error!ModelsResult {
     const url = try definition.models_url(alloc);
     defer alloc.free(url);
-    var operation = ModelsOperation{ .alloc = alloc, .url = url, .authorization = authorization, .headers = headers };
-    var response = client_mod.runBoundedHttpOperation(ModelsResponse, alloc, cancel, deadline, &operation) catch |err| switch (err) {
+    var operation = JsonOperation{ .alloc = alloc, .url = url, .authorization = authorization, .headers = headers };
+    var response = client_mod.runBoundedHttpOperation(JsonResponse, alloc, cancel, deadline, &operation) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Cancelled => return .{ .failure = .cancelled },
         error.Timeout => {

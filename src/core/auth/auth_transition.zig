@@ -43,29 +43,35 @@ pub const LogoutFacts = struct {
 
 pub fn decideLogoutProvider(facts: LogoutFacts) model_provider.ProviderId {
     if (facts.requested) |provider| return provider;
+    if (facts.selected == .copilot or facts.active_source == .copilot_token) return .copilot;
     if (facts.selected == .grok or facts.active_source == .grok_subscription) return .grok;
     if (facts.selected == .codex or facts.active_source == .chatgpt_subscription) return .codex;
     if (facts.selected == .google or facts.active_source == .gemini_api_key or facts.active_source == .google_subscription) return .google;
     if (facts.active_source == .fx_login) return .gateway;
 
-    const has_google = facts.available_sources.contains(.google_subscription) or
-        facts.available_sources.contains(.gemini_api_key);
-    const only_grok_login = facts.available_sources.contains(.grok_subscription) and
-        !facts.available_sources.contains(.fx_login) and
-        !facts.available_sources.contains(.chatgpt_subscription) and
-        !has_google;
-    if (only_grok_login) return .grok;
-    const only_codex_login = facts.available_sources.contains(.chatgpt_subscription) and
-        !facts.available_sources.contains(.fx_login) and
-        !facts.available_sources.contains(.grok_subscription) and
-        !has_google;
-    if (only_codex_login) return .codex;
-    const only_google_login = has_google and
-        !facts.available_sources.contains(.fx_login) and
-        !facts.available_sources.contains(.chatgpt_subscription) and
-        !facts.available_sources.contains(.grok_subscription);
-    if (only_google_login) return .google;
-    return .gateway;
+    if (facts.available_sources.contains(.fx_login)) return .gateway;
+    var only: ?model_provider.ProviderId = null;
+    for ([_]model_provider.ProviderId{ .grok, .codex, .google, .copilot }) |provider| {
+        if (!connected(facts, provider)) continue;
+        if (only != null) return .gateway;
+        only = provider;
+    }
+    return only orelse .gateway;
+}
+
+fn connected(facts: LogoutFacts, provider: model_provider.ProviderId) bool {
+    return switch (provider) {
+        .gateway => facts.available_sources.contains(.vercel_oidc_token) or
+            facts.available_sources.contains(.ai_gateway_api_key) or
+            facts.available_sources.contains(.fx_login) or
+            facts.available_sources.contains(.stored_key),
+        .codex => facts.available_sources.contains(.chatgpt_subscription),
+        .grok => facts.available_sources.contains(.grok_subscription),
+        .copilot => facts.available_sources.contains(.copilot_token),
+        .google => facts.available_sources.contains(.gemini_api_key) or
+            facts.available_sources.contains(.google_subscription),
+        .configured => false,
+    };
 }
 
 pub fn logoutFallbackProviders(facts: LogoutFacts) [2]?model_provider.ProviderId {
@@ -74,21 +80,10 @@ pub fn logoutFallbackProviders(facts: LogoutFacts) [2]?model_provider.ProviderId
     if (!removed.eql(facts.selected) or removed == .gateway) return candidates;
 
     var count: usize = 0;
-    for ([_]model_provider.ProviderId{ .gateway, .codex, .grok, .google }) |provider| {
+    for ([_]model_provider.ProviderId{ .gateway, .codex, .grok, .google, .copilot }) |provider| {
         if (count >= candidates.len) break;
         if (provider.eql(removed)) continue;
-        const available = switch (provider) {
-            .gateway => facts.available_sources.contains(.vercel_oidc_token) or
-                facts.available_sources.contains(.ai_gateway_api_key) or
-                facts.available_sources.contains(.fx_login) or
-                facts.available_sources.contains(.stored_key),
-            .codex => facts.available_sources.contains(.chatgpt_subscription),
-            .grok => facts.available_sources.contains(.grok_subscription),
-            .google => facts.available_sources.contains(.gemini_api_key) or
-                facts.available_sources.contains(.google_subscription),
-            .configured => false,
-        };
-        if (!available) continue;
+        if (!connected(facts, provider)) continue;
         candidates[count] = provider;
         count += 1;
     }
@@ -179,7 +174,7 @@ pub fn signInCompletion(
 ) SignInCompletionAction {
     return switch (provider) {
         .gateway => .vercel,
-        .configured => .{ .switch_provider = provider },
+        .configured, .copilot => .{ .switch_provider = provider },
         .codex => if (provider_routing_supported)
             .{ .switch_provider = .codex }
         else

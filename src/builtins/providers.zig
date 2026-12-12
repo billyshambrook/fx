@@ -20,6 +20,7 @@ fn configuredBundle(_: ?*anyopaque, definition: *const configured_provider.Defin
 pub const native = provider_set.Set{
     .configured_fn = configuredBundle,
     .gateway = gateway.provider_bundle,
+    .copilot = @import("../gateway/copilot.zig").bundle,
     .codex = .{
         .capabilities = openai_codex.bundle_capabilities,
         .presentation = provider_catalog.find(.codex),

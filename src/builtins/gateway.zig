@@ -746,7 +746,7 @@ fn streamAgentCompletion(
     const credential_source = request.credential.credentialSource();
     if (credential_source == .configured) return agent_stream_provider_contract.failResult(error.ConfiguredCredentialCannotAuthorizeGateway);
     if (credential_source == .chatgpt_subscription or
-        credential_source == .grok_subscription or
+        credential_source == .copilot_token or credential_source == .grok_subscription or
         credential_source == .google_subscription or
         credential_source == .gemini_api_key)
     {
@@ -1112,6 +1112,7 @@ fn fetchCredits(
     if (input.credential_source == .chatgpt_subscription) {
         return creditsErrorSnapshot(alloc, "AI Gateway credits are unavailable for a ChatGPT subscription.");
     }
+    if (input.credential_source == .copilot_token) return creditsErrorSnapshot(alloc, "AI Gateway credits are unavailable for GitHub Copilot.");
     if (input.credential_source == .grok_subscription) {
         return creditsErrorSnapshot(alloc, "AI Gateway credits are unavailable for a Grok subscription.");
     }
@@ -3466,7 +3467,7 @@ fn installLoopbackModelsEnv(alloc: std.mem.Allocator, port: u16) !*raw_answer_te
 
 test "Gateway catalog provider rejects subscription credentials before HTTP" {
     const alloc = std.testing.allocator;
-    for ([_]credentials.Source{ .chatgpt_subscription, .grok_subscription }) |source| {
+    for ([_]credentials.Source{ .chatgpt_subscription, .grok_subscription, .copilot_token }) |source| {
         var fixture = try gateway_client.TestModelCatalogFixture.init();
         defer fixture.deinit();
         try fixture.start();
@@ -3492,7 +3493,7 @@ test "Gateway catalog provider rejects subscription credentials before HTTP" {
 
 test "Gateway catalog ID wrappers reject subscription credentials before HTTP" {
     const alloc = std.testing.allocator;
-    for ([_]credentials.Source{ .chatgpt_subscription, .grok_subscription }) |source| {
+    for ([_]credentials.Source{ .chatgpt_subscription, .grok_subscription, .copilot_token }) |source| {
         var fixture = try gateway_client.TestModelCatalogFixture.init();
         defer fixture.deinit();
         try fixture.start();

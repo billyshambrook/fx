@@ -60,6 +60,7 @@ const credential_source_order = [_]credentials.Source{
     .stored_key,
     .chatgpt_subscription,
     .grok_subscription,
+    .copilot_token,
     .google_subscription,
     .gemini_api_key,
 };
@@ -880,6 +881,15 @@ test "a cancelled credential load is never a failure in prepareResolvedCredentia
 pub const ApiKeyTarget = enum {
     gateway,
     google,
+    copilot,
+
+    fn action(self: ApiKeyTarget) AcquisitionAction {
+        return switch (self) {
+            .gateway => .setup,
+            .google => .gemini_api_key,
+            .copilot => .copilot_token,
+        };
+    }
 };
 
 pub const AcquisitionAction = enum {
@@ -888,6 +898,7 @@ pub const AcquisitionAction = enum {
     chatgpt_login,
     grok_login,
     google_login,
+    copilot_token,
     gemini_api_key,
     setup,
     change_team,
@@ -925,6 +936,8 @@ pub const ApiKeySaveResult = union(enum) {
     store_unsupported_for_keychain,
     store_failed,
     reload_failed,
+    copilot_saved: bool,
+    copilot_store_failed,
     gemini_saved: SavedApiKey,
     gemini_store_unsupported_for_keychain,
     gemini_store_failed,
@@ -963,6 +976,8 @@ pub const ApiKeySaveOutcome = union(enum) {
     gemini_store_unsupported_for_keychain,
     gemini_store_failed,
     gemini_reload_failed,
+    copilot_saved,
+    copilot_store_failed,
     gemini_loaded: credentials.Credential,
 
     pub fn deinit(self: *ApiKeySaveOutcome, alloc: Allocator) void {
@@ -1009,6 +1024,12 @@ fn performApiKeySave(alloc: Allocator, key: []const u8, deps: ApiKeySaveDeps) Ap
                 return .reload_failed;
             }
             return .{ .loaded = credential };
+        },
+        .copilot => {
+            const token = std.mem.trim(u8, key, " \t\r\n");
+            if (!credentials.validCopilotToken(token)) return .copilot_store_failed;
+            credentials.copilot_key.save(alloc, token) catch return .copilot_store_failed;
+            return .copilot_saved;
         },
         .google => {
             deps.store_gemini(deps.ctx, alloc, key) catch |err| {
@@ -2599,6 +2620,7 @@ pub const PickerView = struct {
                 .chatgpt_login => "Sign in with Codex",
                 .grok_login => "Sign in with Grok",
                 .google_login => self.googlePlanLabel(),
+                .copilot_token => "GitHub Copilot token",
                 .gemini_api_key => "Gemini API key",
                 .setup => if (self.include_skip) "Add an API key" else "API key",
                 .change_team => "Change team",
@@ -2620,6 +2642,7 @@ pub const PickerView = struct {
                 .chatgpt_login => if (self.available_sources.contains(.chatgpt_subscription)) "connected" else "",
                 .grok_login => if (self.available_sources.contains(.grok_subscription)) "connected" else "",
                 .google_login => if (self.available_sources.contains(.google_subscription)) "connected" else "",
+                .copilot_token => if (self.available_sources.contains(.copilot_token)) "connected" else "",
                 .gemini_api_key => if (self.available_sources.contains(.gemini_api_key)) "connected" else "",
                 .setup, .switch_credential, .switch_provider => "",
                 .automatic => "use the first available source",
@@ -2647,6 +2670,7 @@ pub const PickerView = struct {
                 (action != .chatgpt_login or !host_target.is_wasm) and
                 (action != .grok_login or !host_target.is_wasm) and
                 (action != .google_login or !host_target.is_wasm) and
+                (action != .copilot_token or !host_target.is_wasm) and
                 (action != .gemini_api_key or !host_target.is_wasm),
             .provider, .source, .team => true,
         };
@@ -2669,6 +2693,7 @@ fn connectionActions(id: model_provider.ProviderId) []const AcquisitionAction {
         .gateway => &.{.login},
         .google => &.{ .google_login, .gemini_api_key },
         .codex => &.{.chatgpt_login},
+        .copilot => &.{.copilot_token},
         .grok => &.{.grok_login},
         .configured => &.{},
     };
@@ -2742,6 +2767,7 @@ pub const StatusSnapshot = struct {
     chatgpt_connected: bool = false,
     grok_connected: bool = false,
     google_connected: bool = false,
+    copilot_connected: bool = false,
     /// The active credential is past its refresh deadline. Distinct from `refreshable`,
     /// which answers whether this source type can refresh at all.
     expired: bool = false,
@@ -2814,6 +2840,7 @@ pub const StatusSnapshot = struct {
                 .cli => credentials.missing_grok_credential_message,
                 .interactive => credentials.missing_grok_interactive_credential_message,
             },
+            .copilot_token => credentials.missing_copilot_credential_message,
             .gemini_api_key => "Gemini API key is unavailable. Set GEMINI_API_KEY; no other credential was selected.",
             .google_subscription => "Google AI Ultra plan is not signed in; no other credential was selected.",
             .host_managed => automatic_help,
@@ -2895,6 +2922,7 @@ pub fn loadStatusSnapshotForProvider(
         error.OutOfMemory => return err,
         else => false,
     };
+    const copilot_connected = credentials.sourcePresence(secret_store, .copilot_token) == .present;
     const google_connected = google_plan_connected or google_key_connected;
     // Resolves in `.stored` mode: a diagnostic must not refresh, because refreshing
     // rewrites the session file and performs network I/O. It reports the expired state
@@ -2927,11 +2955,11 @@ pub fn loadStatusSnapshotForProvider(
     var gateway_connected = resolved_source != null and
         resolved_source != .chatgpt_subscription and
         resolved_source != .grok_subscription and
-        resolved_source != .gemini_api_key and
+        resolved_source != .copilot_token and resolved_source != .gemini_api_key and
         resolved_source != .google_subscription and
         resolved_source != .configured;
-    const gateway_probe_required = (provider != null and (provider.? == .codex or provider.? == .grok or provider.? == .google)) or
-        resolved_source == .chatgpt_subscription or resolved_source == .grok_subscription or resolved_source == .gemini_api_key or resolved_source == .google_subscription;
+    const gateway_probe_required = (provider != null and (provider.? == .codex or provider.? == .grok or provider.? == .copilot or provider.? == .google)) or
+        resolved_source == .chatgpt_subscription or resolved_source == .grok_subscription or resolved_source == .copilot_token or resolved_source == .gemini_api_key or resolved_source == .google_subscription;
     if (gateway_probe_required) {
         for ([_]credentials.Source{ .vercel_oidc_token, .ai_gateway_api_key, .fx_login, .stored_key }) |source| {
             if (credentials.sourceExists(alloc, secret_store, source) catch |err| switch (err) {
@@ -2958,6 +2986,7 @@ pub fn loadStatusSnapshotForProvider(
             .chatgpt_connected = chatgpt_connected,
             .grok_connected = grok_connected,
             .google_connected = google_connected,
+            .copilot_connected = copilot_connected,
             .expired = expired,
         };
     }
@@ -2970,6 +2999,7 @@ pub fn loadStatusSnapshotForProvider(
         .chatgpt_connected = chatgpt_connected,
         .grok_connected = grok_connected,
         .google_connected = google_connected,
+        .copilot_connected = copilot_connected,
     };
 }
 
@@ -3403,6 +3433,7 @@ pub const Runtime = struct {
             self.source_inventory.contains(.stored_key);
         const chatgpt_connected = self.source_inventory.contains(.chatgpt_subscription);
         const grok_connected = self.source_inventory.contains(.grok_subscription);
+        const copilot_connected = self.source_inventory.contains(.copilot_token);
         const google_connected = self.source_inventory.contains(.google_subscription) or
             self.source_inventory.contains(.gemini_api_key);
         const credential = self.selected_credential orelse return .{
@@ -3417,6 +3448,7 @@ pub const Runtime = struct {
             .chatgpt_connected = chatgpt_connected,
             .grok_connected = grok_connected,
             .google_connected = google_connected,
+            .copilot_connected = copilot_connected,
         };
         return .{
             .active_source = credential.source,
@@ -3425,6 +3457,7 @@ pub const Runtime = struct {
             .chatgpt_connected = chatgpt_connected,
             .grok_connected = grok_connected,
             .google_connected = google_connected,
+            .copilot_connected = copilot_connected,
             .expired = credential.needsRefreshAt(now_ms),
         };
     }
@@ -3789,10 +3822,11 @@ pub const Runtime = struct {
             .api_key_mask_count = self.apiKeyMaskCount(),
             .api_key_inline = self.api_key_inline,
             .api_key_target = self.api_key_target,
-            .api_key_backend_label = if (self.api_key_target == .google)
-                gemini_api_key.backendLabel()
-            else
-                credentials.storedKeyBackendLabel(),
+            .api_key_backend_label = switch (self.api_key_target) {
+                .gateway => credentials.storedKeyBackendLabel(),
+                .google => gemini_api_key.backendLabel(),
+                .copilot => "profile file",
+            },
             .google_plan_label = self.google_plan_label_buf[0..self.google_plan_label_len],
             .google_plan_current_label = self.google_plan_current_label_buf[0..self.google_plan_current_label_len],
         };
@@ -3915,6 +3949,10 @@ pub const Runtime = struct {
 
     pub fn openApiKeyPickerFromRoot(self: *Self, alloc: Allocator) void {
         self.openApiKeyPickerWithOptions(alloc, true, false, .gateway);
+    }
+
+    pub fn openCopilotTokenPicker(self: *Self, alloc: Allocator, from_root: bool) void {
+        self.openApiKeyPickerWithOptions(alloc, from_root, false, .copilot);
     }
 
     pub fn openGoogleApiKeyPicker(self: *Self, alloc: Allocator) void {
@@ -4237,7 +4275,7 @@ pub const Runtime = struct {
 
         const returns_to_root = self.api_key_returns_to_root;
         const target = deps.target;
-        const action: AcquisitionAction = if (target == .google) .gemini_api_key else .setup;
+        const action = target.action();
         self.exitApiKeyStage(alloc, .saved);
         if (returns_to_root) self.activatePicker() else self.picker_active = false;
         if (!returns_to_root or self.picker_include_skip) {
@@ -4272,6 +4310,8 @@ pub const Runtime = struct {
             .store_failed => .store_failed,
             .reload_failed => .reload_failed,
             .gemini_store_unsupported_for_keychain => .gemini_store_unsupported_for_keychain,
+            .copilot_saved => .{ .copilot_saved = current },
+            .copilot_store_failed => .copilot_store_failed,
             .gemini_store_failed => .gemini_store_failed,
             .gemini_reload_failed => .gemini_reload_failed,
             .loaded => |*credential| blk: {
@@ -4355,7 +4395,7 @@ pub const Runtime = struct {
         if (stage == .api_key) {
             const returns_to_root = self.api_key_returns_to_root;
             const target = self.api_key_target;
-            const action: AcquisitionAction = if (target == .google) .gemini_api_key else .setup;
+            const action = target.action();
             self.exitApiKeyStage(alloc, .cancel);
             if (!returns_to_root) {
                 self.picker_active = false;
@@ -4416,7 +4456,7 @@ pub const Runtime = struct {
             .connections => switch (selected) {
                 .action => |action| switch (action) {
                     .login, .chatgpt_login, .grok_login, .google_login => self.closePicker(alloc),
-                    .gemini_api_key, .setup => {},
+                    .copilot_token, .gemini_api_key, .setup => {},
                     .connections,
                     .change_team,
                     .switch_credential,
@@ -4444,7 +4484,7 @@ pub const Runtime = struct {
                         self.openSwitchCredentialPicker(alloc);
                         return null;
                     },
-                    .gemini_api_key, .setup => {},
+                    .copilot_token, .gemini_api_key, .setup => {},
                     // Only reachable from the switch screen, never the root.
                     .automatic => unreachable,
                     .login, .chatgpt_login, .grok_login, .google_login => self.closePicker(alloc),
@@ -4912,6 +4952,11 @@ pub const Runtime = struct {
         return was_active or was_available;
     }
 
+    pub fn reconcileAfterCopilotLogout(self: *Self, alloc: Allocator) !void {
+        if (self.credentialSource() == .copilot_token) self.dropSelectedCredential(alloc);
+        try self.refreshSourceInventory(alloc);
+    }
+
     pub fn reconcileAfterGoogleLogout(self: *Self, alloc: Allocator) !bool {
         const was_available = self.source_inventory.contains(.gemini_api_key) or
             self.source_inventory.contains(.google_subscription);
@@ -5195,6 +5240,7 @@ fn credentialAuthorityFacts(credential: credentials.Credential) auth_transition.
         .provider = switch (credential.source) {
             .chatgpt_subscription => .codex,
             .grok_subscription => .grok,
+            .copilot_token => .copilot,
             .gemini_api_key, .google_subscription => .google,
             else => .gateway,
         },
@@ -6866,7 +6912,7 @@ test "auth onboarding picker exposes the setup paths" {
 
     const picker = runtime.pickerView();
     try std.testing.expect(picker.include_skip);
-    try std.testing.expectEqual(@as(usize, 6), picker.choiceCount());
+    try std.testing.expectEqual(@as(usize, 7), picker.choiceCount());
     try std.testing.expect((Choice{ .action = .login }).eql(picker.choiceAt(0).?));
     try std.testing.expect((Choice{ .action = .google_login }).eql(picker.choiceAt(1).?));
     try std.testing.expectEqualStrings("Sign in with Google (AI Ultra)", picker.choiceLabel(picker.choiceAt(1).?));
@@ -6874,9 +6920,10 @@ test "auth onboarding picker exposes the setup paths" {
     try std.testing.expectEqualStrings("Gemini API key", picker.choiceLabel(picker.choiceAt(2).?));
     try std.testing.expect((Choice{ .action = .chatgpt_login }).eql(picker.choiceAt(3).?));
     try std.testing.expect((Choice{ .action = .grok_login }).eql(picker.choiceAt(4).?));
-    try std.testing.expect((Choice{ .action = .setup }).eql(picker.choiceAt(5).?));
-    try std.testing.expectEqualStrings("Add an API key", picker.choiceLabel(picker.choiceAt(5).?));
-    try std.testing.expect(picker.choiceAt(6) == null);
+    try std.testing.expect((Choice{ .action = .copilot_token }).eql(picker.choiceAt(5).?));
+    try std.testing.expect((Choice{ .action = .setup }).eql(picker.choiceAt(6).?));
+    try std.testing.expectEqualStrings("Add an API key", picker.choiceLabel(picker.choiceAt(6).?));
+    try std.testing.expect(picker.choiceAt(7) == null);
 }
 
 test "setup provider and connections pickers expose Google on native builds" {
@@ -6902,7 +6949,7 @@ test "setup provider and connections pickers expose Google on native builds" {
     runtime.openProviderPicker(alloc, .google);
     const providers = runtime.pickerView();
     try std.testing.expectEqual(PickerStage.provider, providers.stage);
-    try std.testing.expectEqual(@as(usize, 4), providers.choiceCount());
+    try std.testing.expectEqual(provider_picker_catalog.visible_providers.len, providers.choiceCount());
     try std.testing.expect((Choice{ .provider = .google }).eql(providers.choiceAt(1).?));
     try std.testing.expectEqualStrings("current", providers.choiceDescription(.{ .provider = .google }));
 }
@@ -7147,7 +7194,7 @@ test "api key save from setup returns to the selected Connections row" {
     try std.testing.expectEqual(PickerStage.connections, picker.stage);
     try std.testing.expect((Choice{ .action = .setup }).eql(picker.selected_choice.?));
     try std.testing.expect((Choice{ .action = .grok_login }).eql(picker.choiceAt(4).?));
-    try std.testing.expect(picker.choiceIsSelected(picker.choiceAt(5).?));
+    try std.testing.expect(picker.choiceIsSelected(picker.choiceAt(6).?));
 }
 
 test "auth runtime saves and reloads through its injected secret store" {
@@ -8143,11 +8190,11 @@ test "reconcileAfterGoogleLogout clears active gemini_api_key credential" {
     try std.testing.expect(runtime.credentialSource() == null);
 }
 
-test "auth provider stage lists Vercel, Google, Codex, then Grok" {
+test "auth provider stage lists Vercel, Google, Codex, Grok, then GitHub Copilot" {
     var picker: Runtime = .{};
     var view = picker.pickerView();
     view.stage = .provider;
-    const expected = [_]model_provider.ProviderId{ .gateway, .google, .codex, .grok };
+    const expected = [_]model_provider.ProviderId{ .gateway, .google, .codex, .grok, .copilot };
     try std.testing.expectEqual(expected.len, view.choiceCount());
     for (expected, 0..) |id, index| {
         try std.testing.expect((Choice{ .provider = id }).eql(view.choiceAt(index).?));
@@ -8171,6 +8218,8 @@ fn apiKeySaveResultForTest(outcome: ApiKeySaveOutcome) ApiKeySaveResult {
         .store_unsupported_for_keychain => .store_unsupported_for_keychain,
         .store_failed => .store_failed,
         .reload_failed => .reload_failed,
+        .copilot_saved => .{ .copilot_saved = true },
+        .copilot_store_failed => .copilot_store_failed,
         .gemini_loaded => .{ .gemini_saved = .{ .changed = true } },
         .gemini_store_unsupported_for_keychain => .gemini_store_unsupported_for_keychain,
         .gemini_store_failed => .gemini_store_failed,

@@ -310,7 +310,7 @@ fn leave(at: ?*FailurePath) void {
 
 // `model_provider.zig` imports this file, so the advice spells the providers
 // out; a test keeps them in the catalog's order.
-const reserved_provider_advice = "gateway, google, codex, and grok are fx's own providers; give the connection another name";
+const reserved_provider_advice = "gateway, google, codex, grok, and copilot are fx's own providers; give the connection another name";
 
 /// What the person does about a setting fx refused with `err`, or null when
 /// `err` is not one the settings parser returns.
@@ -843,7 +843,7 @@ fn required(value: std.json.Value, name: []const u8) ParseError!std.json.Value {
 
 /// Built-in provider names added after custom connections shipped; skipped
 /// with a non-fatal warning in saved `providers` so existing files stay usable.
-pub const late_reserved_ids = [_][]const u8{"google"};
+pub const late_reserved_ids = [_][]const u8{ "google", "copilot" };
 
 pub fn late_reserved_name(id: []const u8) ?[]const u8 {
     for (late_reserved_ids) |reserved| {

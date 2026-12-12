@@ -715,6 +715,7 @@ fn providerLabel(provider: model_provider.ProviderId) []const u8 {
         .gateway => "AI Gateway",
         .codex => "ChatGPT",
         .grok => "Grok",
+        .copilot => "GitHub Copilot",
         .google => "Google",
         .configured => "the configured provider",
     };

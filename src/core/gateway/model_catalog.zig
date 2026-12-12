@@ -377,6 +377,7 @@ fn traceCatalogLoadOutcome(
 }
 
 pub const ModelCatalogEntry = struct {
+    copilot_route: ?model_capabilities.CopilotRoute = null,
     id: []u8,
     /// The catalog's display name, trimmed; null when the catalog has none.
     name: ?[]u8 = null,
@@ -458,6 +459,7 @@ fn cloneModelCatalogEntry(alloc: std.mem.Allocator, entry: ModelCatalogEntry) !M
     try reasoning_efforts.appendSlice(alloc, entry.reasoning_efforts.items);
 
     var cloned = ModelCatalogEntry{
+        .copilot_route = entry.copilot_route,
         .id = id,
         .name = name,
         .model_type = model_type,

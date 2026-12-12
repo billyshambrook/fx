@@ -574,6 +574,7 @@ function captureFxProcessState(): string {
 
 /// The credentials fx reads from the environment.
 export const CREDENTIAL_ENV_KEYS = [
+  "COPILOT_GITHUB_TOKEN",
   "AI_GATEWAY_API_KEY",
   "VERCEL_OIDC_TOKEN",
   "VERCEL_TOKEN",
@@ -616,6 +617,7 @@ export const DEFAULT_UNSET_ENV_KEYS = [
   "FX_TEST_OPENAI_CODEX_RESPONSES_URL",
   "FX_TEST_XAI_GROK_MODALITIES_URL",
   "FX_TEST_XAI_GROK_MODELS_URL",
+  "FX_TEST_COPILOT_URL",
   "FX_TEST_XAI_GROK_RESPONSES_URL",
   "FX_TEST_SLACK_ORIGIN",
   "FX_TEST_USAGE_CLOCK_FILE",

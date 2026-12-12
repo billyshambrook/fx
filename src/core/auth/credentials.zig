@@ -71,6 +71,7 @@ pub const CatalogAuthenticatedSource = enum {
     stored_key,
     chatgpt_subscription,
     grok_subscription,
+    copilot_token,
     gemini_api_key,
     google_subscription,
 
@@ -82,6 +83,7 @@ pub const CatalogAuthenticatedSource = enum {
             .stored_key => .stored_key,
             .chatgpt_subscription => .chatgpt_subscription,
             .grok_subscription => .grok_subscription,
+            .copilot_token => .copilot_token,
             .gemini_api_key => .gemini_api_key,
             .google_subscription => .google_subscription,
         };
@@ -133,7 +135,7 @@ pub const CatalogAccess = union(enum) {
             .authenticated => |access| if (access.authority == .explicit or
                 access.source == .chatgpt_subscription or
                 access.source == .grok_subscription or
-                access.source == .gemini_api_key or
+                access.source == .copilot_token or access.source == .gemini_api_key or
                 access.source == .google_subscription)
                 null
             else
@@ -246,6 +248,7 @@ pub fn catalogAccessForCredentialAndAccount(
         .stored_key => .stored_key,
         .chatgpt_subscription => .chatgpt_subscription,
         .grok_subscription => .grok_subscription,
+        .copilot_token => .copilot_token,
         .gemini_api_key => .gemini_api_key,
         .google_subscription => .google_subscription,
         .host_managed => unreachable,
@@ -264,7 +267,7 @@ pub fn catalogAccessForCredentialAndAccount(
             .credential = credential,
             .team_context = if (authenticated_source == .chatgpt_subscription or
                 authenticated_source == .grok_subscription or
-                authenticated_source == .gemini_api_key or
+                authenticated_source == .copilot_token or authenticated_source == .gemini_api_key or
                 authenticated_source == .google_subscription)
                 null
             else
@@ -324,6 +327,25 @@ pub const missing_chatgpt_credential_message = "fx needs a Codex subscription lo
 pub const missing_chatgpt_interactive_credential_message = "Codex needs a subscription login. Run /login, open Connections, then choose Codex subscription.";
 pub const missing_grok_credential_message = "fx needs a Grok subscription login for this model. Run fx login grok.";
 pub const missing_grok_interactive_credential_message = "Grok needs a subscription login. Run /login, open Connections, then choose Grok subscription.";
+pub const missing_copilot_credential_message = "Run fx login copilot or set COPILOT_GITHUB_TOKEN to a GitHub token with Copilot Requests permission.";
+pub const copilot_key = @import("profile_key.zig").ProfileKey(@import("../shared/profile_paths.zig").copilot_token_file_name);
+
+pub fn validCopilotToken(token: []const u8) bool {
+    if (token.len == 0 or token.len > @import("profile_key.zig").max_key_file_bytes) return false;
+    for (token) |byte| if (byte <= 0x20 or byte >= 0x7f) return false;
+    return true;
+}
+
+pub fn copilotLogoutMessage(deleted: bool) []const u8 {
+    if (nonEmptyEnvValue("COPILOT_GITHUB_TOKEN") != null) return "No saved GitHub Copilot token remains. Unset COPILOT_GITHUB_TOKEN to sign out.";
+    return if (deleted) "Removed the saved GitHub Copilot token." else "No saved GitHub Copilot token found.";
+}
+
+fn loadCopilotToken(alloc: std.mem.Allocator) !?Credential {
+    if (try loadEnvCredential(alloc, "COPILOT_GITHUB_TOKEN", .copilot_token)) |credential| return credential;
+    return .{ .token = (try copilot_key.load(alloc)) orelse return null, .source = .copilot_token };
+}
+
 pub const missing_google_credential_message = "fx needs a Google login or Gemini API key for this model. Run fx login google, fx login google --api-key, or set GEMINI_API_KEY.";
 pub const google_sign_in_required_message = "Sign in with Google again: run fx login google.";
 pub const google_session_damaged_message = "Your saved Google sign-in is damaged. Run fx login google to sign in again.";
@@ -526,11 +548,11 @@ pub fn effectivePreferred(provider: model_provider.ProviderId, preferred: ?Sourc
     const source = preferred orelse return null;
     return switch (provider) {
         .gateway => switch (source) {
-            .chatgpt_subscription, .grok_subscription, .gemini_api_key, .google_subscription => null,
+            .chatgpt_subscription, .grok_subscription, .copilot_token, .gemini_api_key, .google_subscription => null,
             else => source,
         },
         .google => if (model_provider.authorizesCredential(.google, source) and source != .host_managed) source else null,
-        .codex, .grok, .configured => null,
+        .codex, .grok, .copilot, .configured => null,
     };
 }
 
@@ -605,6 +627,7 @@ fn missingExplicitResolution(source: Source) Resolution {
         .ai_gateway_api_key,
         .chatgpt_subscription,
         .grok_subscription,
+        .copilot_token,
         .gemini_api_key,
         .google_subscription,
         .host_managed,
@@ -621,6 +644,7 @@ fn unavailableExplicitResolution(source: Source, err: anyerror) Resolution {
         .ai_gateway_api_key,
         .chatgpt_subscription,
         .grok_subscription,
+        .copilot_token,
         .gemini_api_key,
         .google_subscription,
         .host_managed,
@@ -672,6 +696,7 @@ fn loadPreferredSource(
         .vercel_oidc_token,
         .ai_gateway_api_key,
         .stored_key,
+        .copilot_token,
         .gemini_api_key,
         .host_managed,
         .configured,
@@ -693,6 +718,7 @@ pub fn loadSource(
         .stored_key => loadStoredKeyCredential(alloc, secret_store),
         .chatgpt_subscription => loadChatGptCredential(alloc, transport, .if_needed),
         .grok_subscription => loadGrokCredential(alloc, transport, .if_needed),
+        .copilot_token => loadCopilotToken(alloc),
         .gemini_api_key => loadGeminiApiKeyCredential(alloc),
         .google_subscription => loadGoogleCredential(alloc, transport, .if_needed),
         .host_managed, .configured => null,
@@ -709,7 +735,7 @@ pub const gateway_endpoint_source: Source = .ai_gateway_api_key;
 pub fn isGatewaySource(source: Source) bool {
     return switch (source) {
         .vercel_oidc_token, .ai_gateway_api_key, .fx_login, .stored_key => true,
-        .chatgpt_subscription, .grok_subscription, .gemini_api_key, .google_subscription, .host_managed, .configured => false,
+        .chatgpt_subscription, .grok_subscription, .copilot_token, .gemini_api_key, .google_subscription, .host_managed, .configured => false,
     };
 }
 
@@ -767,6 +793,7 @@ pub fn sourceExists(
                 return error.StoredKeyUnreadable;
             },
         },
+        .copilot_token => sourcePresence(secret_store, source) == .present,
         .gemini_api_key => blk: {
             if (nonEmptyEnvValue("GEMINI_API_KEY") != null) break :blk true;
             break :blk switch (gemini_api_key.presence()) {
@@ -810,6 +837,7 @@ pub fn sourcePresence(
         .stored_key => secret_store.presence(),
         .chatgpt_subscription => chatgpt_session.presence(),
         .grok_subscription => grok_session.presence(),
+        .copilot_token => if (nonEmptyEnvValue("COPILOT_GITHUB_TOKEN") != null) .present else copilot_key.presence(),
         .gemini_api_key => if (nonEmptyEnvValue("GEMINI_API_KEY") != null)
             .present
         else
@@ -835,7 +863,7 @@ pub fn savedCredentialMayExist(
     const sources: []const Source = switch (provider) {
         .gateway => if (effectivePreferred(.gateway, preferred)) |source| &.{source} else &.{ .fx_login, .stored_key },
         .google => if (effectivePreferred(.google, preferred)) |source| &.{source} else &.{ .google_subscription, .gemini_api_key },
-        .codex, .grok, .configured => return true,
+        .codex, .grok, .copilot, .configured => return true,
     };
     for (sources) |source| {
         switch (source) {
@@ -907,6 +935,7 @@ pub fn requireSignInStorage(source: Source) error{CredentialStorageUnavailable}!
         .vercel_oidc_token,
         .ai_gateway_api_key,
         .stored_key,
+        .copilot_token,
         .gemini_api_key,
         .host_managed,
         .configured,
@@ -1056,7 +1085,7 @@ pub fn loadStoredSource(alloc: std.mem.Allocator, source: Source) !?Credential {
         .chatgpt_subscription => loadStoredChatGptCredential(alloc),
         .grok_subscription => loadStoredGrokCredential(alloc),
         .google_subscription => loadStoredGoogleCredential(alloc),
-        .vercel_oidc_token, .ai_gateway_api_key, .stored_key, .gemini_api_key, .host_managed, .configured => null,
+        .vercel_oidc_token, .ai_gateway_api_key, .stored_key, .copilot_token, .gemini_api_key, .host_managed, .configured => null,
     };
 }
 
@@ -1389,6 +1418,7 @@ pub fn sourceLabel(source: Source) []const u8 {
             "stored API key (" ++ profile_file_backend_label ++ ")",
         .chatgpt_subscription => "Codex subscription",
         .grok_subscription => "Grok subscription",
+        .copilot_token => "GitHub Copilot token",
         .gemini_api_key => "Gemini API key",
         .google_subscription => "Google AI Ultra plan",
         .host_managed => "host managed",
@@ -1402,6 +1432,7 @@ pub fn sourceRefreshable(source: Source) bool {
         .vercel_oidc_token,
         .ai_gateway_api_key,
         .stored_key,
+        .copilot_token,
         .gemini_api_key,
         .host_managed,
         .configured,
@@ -2053,7 +2084,7 @@ test "the stored fx login is read as saved, without a refresh" {
     defer persisted.deinit(alloc);
     try std.testing.expectEqualStrings("rejected-refresh", persisted.refresh_token);
 
-    for ([_]Source{ .vercel_oidc_token, .ai_gateway_api_key, .stored_key, .gemini_api_key, .host_managed, .configured }) |source| {
+    for ([_]Source{ .vercel_oidc_token, .ai_gateway_api_key, .stored_key, .copilot_token, .gemini_api_key, .host_managed, .configured }) |source| {
         try std.testing.expect((try loadStoredSource(alloc, source)) == null);
     }
 }
